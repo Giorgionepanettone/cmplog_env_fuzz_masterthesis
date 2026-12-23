@@ -1,7 +1,9 @@
-use crate::hooks_harness;
-use std::sync::atomic::Ordering;
+extern crate capstone;
+use capstone::prelude::*;
+use crate::{hooks_harness, instance::Instance};
 
-use std::cell::RefCell;
+use std::sync::{LazyLock, RwLock};
+use std::{cell::RefCell};
 use std::collections::HashMap;
 use crate::stream;
 use libafl::{
@@ -9,14 +11,13 @@ use libafl::{
     inputs::{BytesInput, HasTargetBytes},
     Error,
 };
-use libafl_bolts::{os::unix_signals::Signal, AsSlice};
+use libafl_bolts::{AsSlice, os::{exit, unix_signals::Signal}};
 use libafl_qemu::{
-    elf::EasyElf, ArchExtras, GuestAddr, GuestReg, MmapPerms, 
-    Qemu, QemuExitReason, QemuShutdownCause, Regs
+    ArchExtras, BlockHookId, GuestAddr, GuestReg, MmapPerms, Qemu, QemuExitReason, QemuShutdownCause, Regs, elf::EasyElf
 };
 use std::process;
-
-
+use capstone::{Capstone, InsnDetail, arch::BuildsCapstone};
+use std::sync::atomic::{AtomicI64, AtomicU64, AtomicPtr, Ordering};
 
 pub struct Harness {
     qemu: Qemu,
@@ -26,12 +27,292 @@ pub struct Harness {
     ret_addr: GuestAddr,
 }
 
+pub static BLOCK_COUNT: AtomicU64 = AtomicU64::new(0);
+pub static BLOCK_COUNT_LIMIT: u64 = 20000;
+pub static MAIN: AtomicU64 = AtomicU64::new(0);
+pub static ARGC: AtomicU64 = AtomicU64::new(0);
+pub static ARGUMENTS: LazyLock<RwLock<Vec<String>>> = LazyLock::new(|| RwLock::new(Vec::new()));
+
+thread_local! {
+    pub static BLOCK_HOOKS_ID: RefCell<Vec<BlockHookId>> = RefCell::new(Vec::new()); 
+    pub static INSTRUCTION_HOOKS_ADDR: RefCell<Vec<u64>> = RefCell::new(Vec::new()); 
+}
+
 pub const MAX_INPUT_SIZE: usize = 1_048_576; // 1MB
+
+fn reset_state(){
+    MAIN.store(0, Ordering::Relaxed);
+    BLOCK_COUNT.store(0, Ordering::Relaxed);
+    ARGC.store(0, Ordering::Relaxed);
+    ARGUMENTS.write().unwrap().clear();
+}
+
+pub fn stop_execution(qemu: Qemu){
+    if let Some(cpu) = qemu.current_cpu() {
+            cpu.trigger_breakpoint(); 
+        } 
+        /*unsafe {
+            libafl_qemu_sys::libafl_sync_exit_cpu();
+        }*/
+}
+
+fn remove_hooks(qemu: Qemu){
+    BLOCK_HOOKS_ID.with(|block_hooks_id_vector| { 
+        let ids = block_hooks_id_vector.borrow();
+        for id in ids.iter() {
+            qemu.remove_hook(id, false);
+        }
+        drop(ids);
+        block_hooks_id_vector.borrow_mut().clear();
+    });
+
+    INSTRUCTION_HOOKS_ADDR.with(|instruction_hooks_addr_vector| { 
+        let addrs = instruction_hooks_addr_vector.borrow();
+        for addr in addrs.iter() {
+            qemu.hooks().remove_instruction_hooks_at(*addr, false);
+        }
+        drop(addrs);
+        instruction_hooks_addr_vector.borrow_mut().clear();
+    });
+}
+
+fn read_string_from_memory(qemu: Qemu, address: GuestAddr) -> Option<String>{
+    let mut string: Vec<u8> = Vec::new();
+    let mut index = 0;
+    while true{
+        let byte: u8 = unsafe{
+            //let byte: Result<u8, libafl_qemu::QemuRWError> = qemu.read_mem_val(address+index);
+            let Ok(byte) = qemu.read_mem_val(address+index) else{
+                return None
+            };
+            byte
+        };
+        index += 1;
+        match byte{
+            0 => break,
+            c => string.push(c)
+        }
+    }
+    match String::from_utf8(string){
+        Ok(string) => Some(string),
+        Err(e) => None,
+    }
+}
+
+fn is_executable(qemu: Qemu, addr: GuestAddr) -> bool {
+    qemu.mappings().any(|m| {
+        (m.start() as GuestAddr <= addr) &&
+        (m.end() as GuestAddr > addr) &&
+        m.flags().executable()
+    })
+}
+
+fn do_arguments_match(qemu: Qemu, argv: GuestAddr) -> bool {
+    for i in 0..ARGC.load(Ordering::Relaxed){
+            
+            let pointer_to_string: u64 = unsafe{
+                match qemu.read_mem_val(argv+i*8){
+                    Ok(p) => p,
+                    Err(e) => return false,
+                }
+            };
+
+            let Some(possible_argument) = read_string_from_memory(qemu, pointer_to_string) else{
+                return false;
+            };
+
+            if possible_argument != *ARGUMENTS.read().expect("harness.rs: arguments rwlock poisoned").get(i as usize).unwrap(){
+                return false;
+            }
+    }
+    true
+}
+
+extern "C" fn is_this_call_main(target_sp: u64, current_ip: GuestAddr) {
+
+    let qemu = Qemu::get().unwrap();
+    let potential_main = qemu.read_reg(Regs::Rdi).unwrap();
+    let potential_argc = qemu.read_reg(Regs::Rsi).unwrap();
+    let potential_argv = qemu.read_reg(Regs::Rdx).unwrap();
+
+    if potential_argc == ARGC.load(Ordering::Relaxed) &&
+    is_executable(qemu, potential_main as GuestAddr) &&
+    do_arguments_match(qemu, potential_argv){
+        let main: u64 = potential_main;
+
+        #[cfg(debug_assertions)]
+        eprintln!("found main!! Main: {:#x}", main);
+
+        MAIN.store(main, Ordering::Relaxed);
+        remove_hooks(qemu);
+        qemu.write_reg(Regs::Pc, current_ip).unwrap();
+        stop_execution(qemu);
+    } else{
+        qemu.hooks().remove_instruction_hooks_at(current_ip, false);
+    }
+}
+
+unsafe extern "C" fn block_function(target_sp: u64, block_start_addr: GuestAddr) -> u64{
+
+    let qemu = Qemu::get().unwrap();
+    let block_count = BLOCK_COUNT.fetch_add(1, Ordering::Relaxed) + 1;
+
+    if block_count > BLOCK_COUNT_LIMIT {
+        println!("BLOCK COUNT limit ({}) reached", BLOCK_COUNT_LIMIT);
+        MAIN.store(1, Ordering::Relaxed);
+        remove_hooks(qemu);
+        stop_execution(qemu);
+        return 1;
+    }
+
+    
+    let cap = Capstone::new()
+        .x86()
+        .mode(arch::x86::ArchMode::Mode64)
+        .syntax(arch::x86::ArchSyntax::Att)
+        .detail(true)
+        .build()
+        .expect("Failed to create Capstone object");
+    //let cap = Capstone::new().x86().mode(Arch::x86::ArchMode::Mode64).build().unwrap();//  .detail(true).build().unwrap();
+
+    //let start= qemu.g2h(block_start_addr) as u64;
+
+
+    let mut iaddr = block_start_addr;
+    let mut code = unsafe { std::slice::from_raw_parts(qemu.g2h(block_start_addr), 512) };
+
+    'disassemble: while let Ok(instruction) = cap.disasm_count(code, iaddr as u64, 1){
+        if instruction.is_empty(){
+            break;
+        }
+
+        let instruction = instruction.first().unwrap();
+        let instruction_detail = cap.insn_detail(instruction).unwrap();
+        for detail in instruction_detail.groups(){
+            match u32::from(detail.0){
+                capstone::InsnGroupType::CS_GRP_CALL =>{
+                    qemu.hooks().add_instruction_hooks(target_sp ,iaddr as GuestAddr, is_this_call_main ,false);
+                    INSTRUCTION_HOOKS_ADDR.with(|instruction_hooks_addr_vector| instruction_hooks_addr_vector.borrow_mut().push(iaddr as u64)); 
+                }
+                capstone::InsnGroupType::CS_GRP_RET
+                | capstone::InsnGroupType::CS_GRP_INVALID
+                | capstone::InsnGroupType::CS_GRP_JUMP
+                | capstone::InsnGroupType::CS_GRP_IRET
+                | capstone::InsnGroupType::CS_GRP_PRIVILEGE => {
+                    break 'disassemble;
+                }
+                _ => {}
+            }
+        }
+
+        iaddr += instruction.bytes().len() as GuestAddr;
+        code = unsafe { std::slice::from_raw_parts(qemu.g2h(iaddr), 512) };
+
+    }
+    return 0;
+}
 
 impl Harness {
     pub fn find_main_from_start(qemu: Qemu, entry_point: GuestAddr) -> Option<GuestAddr> {
+        reset_state();
+
         eprintln!("finding main from entry point: {:#x}", entry_point);
-        let binary_path = qemu.binary_path();
+        //qemu.entry_break(entry_point);
+
+        let initial_rsp: GuestReg = qemu.read_reg(Regs::Sp)
+        .map_err(|e| Error::unknown(format!("Failed to read rsp: {e:?}"))).ok()?;
+        let argc: u64 = unsafe{
+            qemu.read_mem_val(initial_rsp).unwrap()
+        };
+        ARGC.store(argc, Ordering::Relaxed);
+
+        for i in 0..argc{
+
+            let pointer_to_argument: GuestAddr = unsafe{
+                qemu.read_mem_val(initial_rsp + 8*(i+1) as GuestAddr).unwrap()
+            };
+
+            let mut string: Vec<u8> = Vec::new();
+            let mut index = 0;
+            while true{
+                let byte: u8 = unsafe{
+                    qemu.read_mem_val(pointer_to_argument+index).unwrap()
+                };
+                index += 1;
+                match byte{
+                    0 => break,
+                    c => string.push(c)
+                }
+            }
+            let string = String::from_utf8(string).unwrap();
+            
+            ARGUMENTS.write().expect("harness.rs: arguments rwlock poisoned").push(string);
+            #[cfg(debug_assertions)]
+            println!("argument #{}: {}", i, ARGUMENTS.read().expect("harness.rs: arguments rwlock poisoned").get(i as usize).unwrap());
+        }
+
+        let block_hook_id = qemu.hooks().add_block_hooks(initial_rsp, Some(block_function), None, None);
+        BLOCK_HOOKS_ID.with(|block_hooks_id_vector| block_hooks_id_vector.borrow_mut().push(block_hook_id)); 
+            
+        hooks_harness::SEARCHING.store(true, Ordering::Relaxed);
+
+        while MAIN.load(Ordering::Relaxed) == 0{
+            unsafe{
+                match qemu.run() {
+                    Ok(exit_reason) =>{
+                        match exit_reason {
+                            QemuExitReason::Breakpoint(addr) =>{
+                                match MAIN.load(Ordering::Relaxed) {
+                                    0 => {
+                                        #[cfg(debug_assertions)]
+                                        eprintln!("QemuExitReason::Breakpoint when main == 0");
+                                        continue;
+                                    },
+                                    _ => {
+                                        #[cfg(debug_assertions)]
+                                        eprintln!("QemuExitReason::Breakpoint when main != 0");
+                                        break;
+                                    }
+                                }
+   
+                            }   
+                            
+                            QemuExitReason::Crash =>{
+                                eprintln!("QemuExitReason::Crash");
+                                break;
+                            }
+                            QemuExitReason::SyncExit =>{
+                                eprintln!("QemuExitReason::SyncExit");
+                                break;
+                            }
+                            QemuExitReason::End(shutdown_cause) =>{
+                                eprintln!("QemuExitReason::End");
+                                break;
+                            }
+                            QemuExitReason::Timeout =>{
+                                eprintln!("QemuExitReason::Timeout");
+                                break;
+                            }
+                        }
+                    }
+                    Err(error_reason) =>{
+                        eprintln!("find_main_from_start: qemu.run() run into error: {:?}", error_reason);
+                        break;
+                    }
+                }
+            }
+        }
+
+        remove_hooks(qemu);
+        hooks_harness::SEARCHING.store(false, Ordering::Relaxed);
+
+        match MAIN.load(Ordering::Relaxed){
+            0 | 1 => None,
+            addr => Some(addr as GuestAddr),
+        }
+
+
+        /*let binary_path = qemu.binary_path();
         let file_bytes = std::fs::read(binary_path).ok()?;
         
         let e_type = u16::from_le_bytes(file_bytes.get(16..18)?.try_into().ok()?);
@@ -51,7 +332,7 @@ impl Harness {
                 return Some(imm as GuestAddr);
             }
         }
-        None
+        None*/
     }
     /// Change environment
     #[inline]
@@ -63,6 +344,14 @@ impl Harness {
 
     /// Helper function to find the function we want to fuzz.
     fn start_pc(qemu: Qemu) -> Result<GuestAddr, Error> {
+
+        return match hooks_harness::HARNESS_ENTRY.load(Ordering::Relaxed) {
+            0 => Err(Error::unknown("harness.rs: start_pc\nHARNESS_ENTRY is 0".to_string())),
+            addr => Ok(addr as GuestAddr),
+        };
+        
+        return Ok(hooks_harness::HARNESS_ENTRY.load(Ordering::Relaxed));
+
         let mut elf_buffer = Vec::new();
         let elf = EasyElf::from_file(qemu.binary_path(), &mut elf_buffer)?;
         let is_static = elf.get_section(".interp", qemu.load_addr()).is_none();
@@ -70,7 +359,9 @@ impl Harness {
         if let Some(start_pc) = elf.resolve_symbol("main", qemu.load_addr()){
                     return  Ok(start_pc);
                 }
-        // eprintln!("no main found so entry point is used");
+        eprintln!("no main found in symbols");
+        
+
 
         let entry_point = elf.entry_point(qemu.load_addr()).expect("no entry point");
         if let Some(main_addr) = Self::find_main_from_start(qemu, entry_point) {
@@ -90,13 +381,17 @@ impl Harness {
         log::info!("start_pc @ {start_pc:#x}");
        
         qemu.entry_break(start_pc);
-       
+        
         let mut elf_buffer = Vec::new();
         let elf = EasyElf::from_file(qemu.binary_path(), &mut elf_buffer)?;
         let elf_entry = elf.entry_point(qemu.load_addr()).expect("no entry point");
-        if let Some(real_main) = Self::find_main_from_start(qemu, elf_entry) {
-            hooks_harness::HARNESS_ENTRY.store(real_main as u64, Ordering::Relaxed);
-        }
+        
+
+        //hooks_harness::HARNESS_ENTRY.store(start_pc as u64, Ordering::Relaxed);
+
+        //if let Some(real_main) = Self::find_main_from_start(qemu, elf_entry) {
+        //    hooks_harness::HARNESS_ENTRY.store(real_main as u64, Ordering::Relaxed);
+        //}
 
         let ret_addr: GuestAddr = qemu
             .map_private(0, 4096, MmapPerms::ReadWrite)

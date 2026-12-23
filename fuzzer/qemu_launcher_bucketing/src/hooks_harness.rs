@@ -6,8 +6,11 @@ use crate::class_path;
 use crate::stream;
 use crate::syscalls;
 use crate::metrics;
+use crate::harness;
 
 use libafl_qemu::{GuestAddr, Qemu, Regs, SyscallHookResult};
+use libc::SYS_exit;
+use libc::SYS_exit_group;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -15,6 +18,8 @@ use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use std::ptr;
 use libafl_qemu::modules::SnapshotModule;
 use std::sync::atomic::AtomicU64;
+
+use syscalls_external::x86_64::Sysno;
 
 thread_local! {
     pub static FAKED_FD_MAPPING: RefCell<HashMap<i32,i32>> = RefCell::new(HashMap::new());
@@ -32,6 +37,56 @@ pub static HARNESS_READY: AtomicBool = AtomicBool::new(false);
 pub static HARNESS_ENTRY: AtomicU64 = AtomicU64::new(0);
 pub static HARNESS_FAKE_RET: AtomicU64 = AtomicU64::new(0);
 
+pub static SEARCHING: AtomicBool = AtomicBool::new(false);
+
+fn get_syscall_name(sys_num: i32) -> Option<String>{
+
+    if sys_num < 0 || sys_num > 467 {
+        return None;
+    }
+    let sys_name = Sysno::from(sys_num);
+    Some(format!("{sys_name}"))
+}
+
+fn startup_syscall_allowed(syscall_number: i64) -> bool{ //syscalls used by unpackers
+    match syscall_number{
+        libc::SYS_open
+        | libc::SYS_openat
+        | libc::SYS_openat2
+        | libc::SYS_mmap
+        | libc::SYS_mprotect
+        | libc::SYS_brk
+        | libc::SYS_munmap
+        | libc::SYS_close
+        | libc::SYS_prctl
+        | libc::SYS_rseq
+        | libc::SYS_set_robust_list
+        | libc::SYS_set_tid_address
+        | libc::SYS_prlimit64
+        | libc::SYS_getrandom
+        | libc::SYS_readlinkat
+        | libc::SYS_readlink
+        | libc::SYS_read
+        | libc::SYS_memfd_create
+        | libc::SYS_ftruncate
+        | libc::SYS_msync
+        | libc::SYS_pread64
+        | libc::SYS_access
+        | libc::SYS_fstat
+        | libc::SYS_write
+        | libc::SYS_writev
+        | libc::SYS_arch_prctl  => true,
+        _ => false,
+    }
+}
+
+fn is_exit(syscall_number: i64) -> bool{
+    match syscall_number{
+        libc::SYS_exit
+        | libc::SYS_exit_group => true,
+        _ => false
+    }
+}
 
 fn classify_path(qemu: &Qemu, addr: GuestAddr, num: i32) -> class_path::PathRules {
     let mut buf = vec![0u8; 256];
@@ -87,6 +142,17 @@ extern "C" fn pre_hooks(
     _a7: GuestAddr,
 ) -> SyscallHookResult {
     let qemu = unsafe { libafl_qemu::Qemu::get_unchecked() };
+
+    if SEARCHING.load(Ordering::Relaxed) {
+        if startup_syscall_allowed(sys_num as i64) {
+            return SyscallHookResult::Run; 
+        } else if is_exit(sys_num as i64){
+            harness::MAIN.store(1, Ordering::Relaxed);
+            harness::stop_execution(qemu);
+        }
+        return SyscallHookResult::Skip(-libc::EPERM as GuestAddr);
+    }
+
     // eprintln!("PRE HOOKS {} \n", sys_num);
     metrics::syscall_seen(sys_num as i64, _a0, _a1, _a2, _a3, _a4, _a5, _a6, _a7);
    
@@ -128,7 +194,8 @@ extern "C" fn pre_hooks(
         return SyscallHookResult::Skip(0)
     }
 
-     if !SNAPSHOT_TAKEN.load(Ordering::Relaxed) 
+
+    if !SNAPSHOT_TAKEN.load(Ordering::Relaxed) 
         && sys_num != syscalls::SYS_EXIT.num 
         && sys_num != syscalls::SYS_EXIT_GROUP.num {
         return SyscallHookResult::Run;
@@ -311,7 +378,7 @@ extern "C" fn pre_hooks(
             let nul_pos = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
             let path = std::str::from_utf8(&buf[..nul_pos]).unwrap_or("invalid_utf8");
             metrics::behavior_seen(n as i64, path);
-            SyscallHookResult::Skip(-2i64 as GuestAddr) // returns ENOENT, so seems like the doesnt exist so it cant just start a new process that is not followed by the fuzzer. 
+            SyscallHookResult::Skip(-libc::ENOENT as GuestAddr) // returns ENOENT, so seems like the doesnt exist so it cant just start a new process that is not followed by the fuzzer. 
             // SyscallHookResult::Skip(0) 
         }
 
@@ -404,10 +471,10 @@ extern "C" fn pre_hooks(
             
             //because of old style just fuzzing everyhting that has buff
             let size = match request_num {
-                0x5413 => 8,   // TIOCGWINSZ 
-                0x8912 => 64,  // SIOCGIFCONF
-                0x8915 => 40,  // SIOCGIFADDR
-                0x8927 => 40,  // SIOCGIFHWADDR
+                libc::TIOCGWINSZ  =>  8,   // TIOCGWINSZ 
+                libc::SIOCGIFCONF   => 64,  // SIOCGIFCONF
+                libc::SIOCGIFADDR   => 40,  // SIOCGIFADDR
+                libc::SIOCGIFHWADDR => 40,  // SIOCGIFHWADDR
                 _ if buf_size > 0 => buf_size, _ => 0,  
             };
 
@@ -642,8 +709,34 @@ extern "C" fn post_hooks(
     _a6: GuestAddr,
     _a7: GuestAddr,
 ) -> GuestAddr {
+
     let qemu = unsafe { libafl_qemu::Qemu::get_unchecked() };
+
     
+    if SEARCHING.load(Ordering::Relaxed){
+        #[cfg(debug_assertions)]
+        {
+            eprintln!("sys: {}", get_syscall_name(sys_num).unwrap_or_else(|| format!("err unknown syscall number {}", sys_num)));
+            eprintln!("ret value: {:#x}", ret);
+            eprintln!("arguments: {:#x} {:#x} {:#x}", _a0, _a1, _a2);
+            eprintln!();
+        }
+        
+        match sys_num as i64{
+            libc::SYS_getrandom => { //fake getrandom result to get unpackers to load code at the same addresses every time
+                if _a1 > 0 && ret as i64 >= 0{
+                    qemu.write_mem(_a0, &vec![147;ret as usize]);
+                }
+                return ret;
+            },
+            _ => {},
+        }
+    }
+
+    if !SNAPSHOT_TAKEN.load(Ordering::Relaxed) {
+        return ret;
+    }
+
     match sys_num {
         n if n == syscalls::SYS_OPENAT.num || n == syscalls::SYS_OPENAT2.num => {
             //classify path

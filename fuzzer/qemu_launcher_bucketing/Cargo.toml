@@ -50,11 +50,11 @@ env_logger = { version = "0.11.5" }
 #libafl_qemu = { path = "../../../crates/libafl_qemu", features = [  "usermode",  "asan_rust",] }
 #libafl_targets = { path = "../../../crates/libafl_targets" }
 
-libafl = {  git = "https://github.com/sarissasteuten/LibAFL", rev = "ea974d3afb94820a2554ceafdaecb8d042076551" }
-libafl_bolts = { git = "https://github.com/sarissasteuten/LibAFL", rev = "ea974d3afb94820a2554ceafdaecb8d042076551"}
-libafl_qemu = { git = "https://github.com/sarissasteuten/LibAFL", rev = "ea974d3afb94820a2554ceafdaecb8d042076551" }
-libafl_qemu_sys = { git = "https://github.com/sarissasteuten/LibAFL", rev = "ea974d3afb94820a2554ceafdaecb8d042076551"}
-libafl_targets = {  git = "https://github.com/sarissasteuten/LibAFL", rev = "ea974d3afb94820a2554ceafdaecb8d042076551" } 
+libafl = {  git = "https://github.com/giorgionepanettone/LibAFL", rev = "eeb4caef374560b7a81ae3f34161b9f3cb4a81bc" }
+libafl_bolts = { git = "https://github.com/giorgionepanettone/LibAFL", rev = "eeb4caef374560b7a81ae3f34161b9f3cb4a81bc"}
+libafl_qemu = { git = "https://github.com/giorgionepanettone/LibAFL", rev = "eeb4caef374560b7a81ae3f34161b9f3cb4a81bc" }
+libafl_qemu_sys = { git = "https://github.com/giorgionepanettone/LibAFL", rev = "eeb4caef374560b7a81ae3f34161b9f3cb4a81bc"}
+libafl_targets = {  git = "https://github.com/giorgionepanettone/LibAFL", rev = "eeb4caef374560b7a81ae3f34161b9f3cb4a81bc" } 
 
 log = { version = "0.4.22", features = ["release_max_level_info"] }
 mimalloc = "0.1.48"
@@ -69,3 +69,6 @@ serde_arrays = "0.1"
 bincode = "1"
 dashmap = "5"
 ctrlc = {version = "3", features = ["termination"]}
+capstone = "0.14.0"
+syscalls_external ={package = "syscalls", version = "0.8.1"}
+

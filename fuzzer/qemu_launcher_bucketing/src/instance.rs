@@ -1,10 +1,12 @@
 use crate::hooks_harness;
+use crate::main;
 use crate::stream;
 use crate::metrics;
 use core::fmt::Debug;
 use std::{fs, ops::Range, process};
 use libafl::inputs::HasTargetBytes;
 use std::sync::atomic::Ordering;
+
 
 use libafl::{
     corpus::{Corpus, HasCurrentCorpusId, InMemoryCorpus, OnDiskCorpus, SchedulerTestcaseMetadata},
@@ -47,7 +49,7 @@ use libafl_qemu::{
         AsanGuestModule, EdgeCoverageModule, EmulatorModuleTuple, SnapshotModule,
         StdEdgeCoverageModule,
     },
-    Emulator, GuestAddr, Qemu, QemuExecutor,
+    Emulator, GuestAddr, Qemu, QemuExecutor, Regs,
 };
 use libafl_targets::{edges_map_mut_ptr, EDGES_MAP_DEFAULT_SIZE, MAX_EDGES_FOUND};
 use typed_builder::TypedBuilder;
@@ -179,41 +181,70 @@ where
         let elf = EasyElf::from_file(qemu.binary_path(), &mut elf_buffer)?;
         let is_static = elf.get_section(".interp", qemu.load_addr()).is_none();
 
-        if is_static{
-            // eprintln!("isstatic");
-            
-            let entry = if let Some(main_addr) = elf.resolve_symbol("main", qemu.load_addr()) {
-                // eprintln!("SNAPSHOT = - main_symbol");
-                main_addr
-            } else {
-                let entry_point = elf.entry_point(qemu.load_addr()).expect("no entry point");
-                if let Some(main_addr) = Harness::find_main_from_start(qemu, entry_point) {
-                    eprintln!("found main dynamically: {:#x}", main_addr);
-                    // eprintln!("SNAPSHOT = - dynamic main_symbol");
-                    main_addr
-                }else if let Some(range) = elf.get_section(".text", qemu.load_addr()) {
-                    eprintln!("falling back to .text start: {:#x}", range.start);
-                    // eprintln!("SNAPSHOT = - text");
-                    range.start
-                }else{
-                    // eprintln!("SNAPSHOT = - entry");
-                    entry_point
+        hooks_harness::init_hooks(&qemu); // hooks init toegevoegd
+        stream::set_current_stream(&vec![0u8; stream::STREAM_SIZE]);
+
+        let entry_point = elf.entry_point(qemu.load_addr()).expect("no entry point");
+
+        let start = if let Some(main_address) = elf.resolve_symbol("main", qemu.load_addr()){
+            main_address
+        } else {
+            qemu.entry_break(entry_point);
+
+            let cpu = qemu.cpu_from_index(0).unwrap();//current_cpu().expect("cpu not found");
+            let saved_regs = cpu.save_state();
+            if let Some(m) = emulator.modules_mut().modules_mut().0.as_mut(){
+                m.snapshot(qemu);
+            }
+
+
+            let found = match Harness::find_main_from_start(qemu, entry_point){
+                Some(main_address) => {
+                    qemu.flush_jit();
+                    //eprintln!("after search: Pc={:#x} Sp={:#x}", qemu.read_reg(Regs::Pc).unwrap(), qemu.read_reg(Regs::Sp).unwrap());
+                    eprintln!("found main dinamically: {:#x}", main_address);
+                    main_address
+                }
+                None => {
+                    if let Some(m) = emulator.modules_mut().modules_mut().0.as_mut(){
+                        m.reset(qemu);
+                    }
+
+                    cpu.restore_state(&saved_regs);
+                    qemu.flush_jit();
+                    
+                    
+                    if let Some(range) = elf.get_section(".text", qemu.load_addr()) {
+                        eprintln!("falling back to .text start: {:#x}", range.start);
+                        range.start
+                    }else{
+                        eprintln!("falling back to entry point");
+                        entry_point
+                    }
                 }
             };
+
+            if let Some(m) = emulator.modules_mut().modules_mut().0.as_mut() {
+                m.empty = true;
+                m.maps.tree.clear(); //apparently the snapshot module does not like to snapshot twice. Which is what we need cause we use the first snapshot in the finding main strategy. So we need to clear these data structures manually or the fuzzer will crash on the second run (i.e. when it tries to revert to the snapshot).
+                m.maps.size = 0;
+            }
+            found
+        };
+
+        
     
-            hooks_harness::HARNESS_ENTRY.store(entry as u64, Ordering::Relaxed);
-            hooks_harness::init_hooks(&qemu); // hooks init toegevoegd
-            stream::set_current_stream(&vec![0u8; stream::STREAM_SIZE]);
-        }
+        
+        hooks_harness::HARNESS_ENTRY.store(start as u64, Ordering::Relaxed);    
 
         metrics::init_results_file();
         metrics::init_log_files(self.client_description.core_id().0.try_into().unwrap());     
         let harness = Harness::init(emulator.qemu()).expect("Error setting up harness.");
         
-        if !is_static{
+        /*if !is_static{
             hooks_harness::init_hooks(&qemu);
             stream::set_current_stream(&vec![0u8; stream::STREAM_SIZE]);
-        }
+        }*/
   
         // update address filter after qemu has been initialized
         emulator.modules_mut()

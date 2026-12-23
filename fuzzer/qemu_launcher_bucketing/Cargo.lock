@@ -290,7 +290,7 @@ dependencies = [
 [[package]]
 name = "build_id2"
 version = "0.16.0"
-source = "git+https://github.com/sarissasteuten/LibAFL?rev=ea974d3afb94820a2554ceafdaecb8d042076551#ea974d3afb94820a2554ceafdaecb8d042076551"
+source = "git+https://github.com/giorgionepanettone/LibAFL?rev=eeb4caef374560b7a81ae3f34161b9f3cb4a81bc#eeb4caef374560b7a81ae3f34161b9f3cb4a81bc"
 dependencies = [
  "ahash",
  "rustversion",
@@ -579,7 +579,7 @@ checksum = "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
 [[package]]
 name = "core_affinity2"
 version = "0.16.0"
-source = "git+https://github.com/sarissasteuten/LibAFL?rev=ea974d3afb94820a2554ceafdaecb8d042076551#ea974d3afb94820a2554ceafdaecb8d042076551"
+source = "git+https://github.com/giorgionepanettone/LibAFL?rev=eeb4caef374560b7a81ae3f34161b9f3cb4a81bc#eeb4caef374560b7a81ae3f34161b9f3cb4a81bc"
 dependencies = [
  "libafl_core",
  "libc",
@@ -938,7 +938,7 @@ dependencies = [
 [[package]]
 name = "exceptional"
 version = "0.16.0"
-source = "git+https://github.com/sarissasteuten/LibAFL?rev=ea974d3afb94820a2554ceafdaecb8d042076551#ea974d3afb94820a2554ceafdaecb8d042076551"
+source = "git+https://github.com/giorgionepanettone/LibAFL?rev=eeb4caef374560b7a81ae3f34161b9f3cb4a81bc#eeb4caef374560b7a81ae3f34161b9f3cb4a81bc"
 dependencies = [
  "libafl_core",
  "libc",
@@ -959,7 +959,7 @@ checksum = "2acce4a10f12dc2fb14a218589d4f1f62ef011b2d0cc4b3cb1bba8e94da14649"
 [[package]]
 name = "fast_rands"
 version = "0.16.0"
-source = "git+https://github.com/sarissasteuten/LibAFL?rev=ea974d3afb94820a2554ceafdaecb8d042076551#ea974d3afb94820a2554ceafdaecb8d042076551"
+source = "git+https://github.com/giorgionepanettone/LibAFL?rev=eeb4caef374560b7a81ae3f34161b9f3cb4a81bc#eeb4caef374560b7a81ae3f34161b9f3cb4a81bc"
 dependencies = [
  "rand_core 0.9.5",
  "rustversion",
@@ -1484,7 +1484,7 @@ checksum = "441225017b106b9f902e97947a6d31e44ebcf274b91bdbfb51e5c477fcd468e5"
 [[package]]
 name = "libafl"
 version = "0.16.0"
-source = "git+https://github.com/sarissasteuten/LibAFL?rev=ea974d3afb94820a2554ceafdaecb8d042076551#ea974d3afb94820a2554ceafdaecb8d042076551"
+source = "git+https://github.com/giorgionepanettone/LibAFL?rev=eeb4caef374560b7a81ae3f34161b9f3cb4a81bc#eeb4caef374560b7a81ae3f34161b9f3cb4a81bc"
 dependencies = [
  "ahash",
  "arbitrary-int 2.0.0",
@@ -1525,7 +1525,7 @@ dependencies = [
 [[package]]
 name = "libafl_bolts"
 version = "0.16.0"
-source = "git+https://github.com/sarissasteuten/LibAFL?rev=ea974d3afb94820a2554ceafdaecb8d042076551#ea974d3afb94820a2554ceafdaecb8d042076551"
+source = "git+https://github.com/giorgionepanettone/LibAFL?rev=eeb4caef374560b7a81ae3f34161b9f3cb4a81bc#eeb4caef374560b7a81ae3f34161b9f3cb4a81bc"
 dependencies = [
  "ahash",
  "backtrace",
@@ -1570,7 +1570,7 @@ dependencies = [
 [[package]]
 name = "libafl_core"
 version = "0.16.0"
-source = "git+https://github.com/sarissasteuten/LibAFL?rev=ea974d3afb94820a2554ceafdaecb8d042076551#ea974d3afb94820a2554ceafdaecb8d042076551"
+source = "git+https://github.com/giorgionepanettone/LibAFL?rev=eeb4caef374560b7a81ae3f34161b9f3cb4a81bc#eeb4caef374560b7a81ae3f34161b9f3cb4a81bc"
 dependencies = [
  "backtrace",
  "nix 0.30.1",
@@ -1584,7 +1584,7 @@ dependencies = [
 [[package]]
 name = "libafl_derive"
 version = "0.16.0"
-source = "git+https://github.com/sarissasteuten/LibAFL?rev=ea974d3afb94820a2554ceafdaecb8d042076551#ea974d3afb94820a2554ceafdaecb8d042076551"
+source = "git+https://github.com/giorgionepanettone/LibAFL?rev=eeb4caef374560b7a81ae3f34161b9f3cb4a81bc#eeb4caef374560b7a81ae3f34161b9f3cb4a81bc"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1594,7 +1594,7 @@ dependencies = [
 [[package]]
 name = "libafl_qemu"
 version = "0.16.0"
-source = "git+https://github.com/sarissasteuten/LibAFL?rev=ea974d3afb94820a2554ceafdaecb8d042076551#ea974d3afb94820a2554ceafdaecb8d042076551"
+source = "git+https://github.com/giorgionepanettone/LibAFL?rev=eeb4caef374560b7a81ae3f34161b9f3cb4a81bc#eeb4caef374560b7a81ae3f34161b9f3cb4a81bc"
 dependencies = [
  "addr2line 0.25.1",
  "bytes-utils",
@@ -1633,7 +1633,7 @@ dependencies = [
 [[package]]
 name = "libafl_qemu_build"
 version = "0.16.0"
-source = "git+https://github.com/sarissasteuten/LibAFL?rev=ea974d3afb94820a2554ceafdaecb8d042076551#ea974d3afb94820a2554ceafdaecb8d042076551"
+source = "git+https://github.com/giorgionepanettone/LibAFL?rev=eeb4caef374560b7a81ae3f34161b9f3cb4a81bc#eeb4caef374560b7a81ae3f34161b9f3cb4a81bc"
 dependencies = [
  "bindgen",
  "cc",
@@ -1647,7 +1647,7 @@ dependencies = [
 [[package]]
 name = "libafl_qemu_sys"
 version = "0.16.0"
-source = "git+https://github.com/sarissasteuten/LibAFL?rev=ea974d3afb94820a2554ceafdaecb8d042076551#ea974d3afb94820a2554ceafdaecb8d042076551"
+source = "git+https://github.com/giorgionepanettone/LibAFL?rev=eeb4caef374560b7a81ae3f34161b9f3cb4a81bc#eeb4caef374560b7a81ae3f34161b9f3cb4a81bc"
 dependencies = [
  "libafl_qemu_build",
  "libc",
@@ -1661,7 +1661,7 @@ dependencies = [
 [[package]]
 name = "libafl_targets"
 version = "0.16.0"
-source = "git+https://github.com/sarissasteuten/LibAFL?rev=ea974d3afb94820a2554ceafdaecb8d042076551#ea974d3afb94820a2554ceafdaecb8d042076551"
+source = "git+https://github.com/giorgionepanettone/LibAFL?rev=eeb4caef374560b7a81ae3f34161b9f3cb4a81bc#eeb4caef374560b7a81ae3f34161b9f3cb4a81bc"
 dependencies = [
  "bindgen",
  "cc",
@@ -1737,7 +1737,7 @@ dependencies = [
 [[package]]
 name = "libvharness_sys"
 version = "0.16.0"
-source = "git+https://github.com/sarissasteuten/LibAFL?rev=ea974d3afb94820a2554ceafdaecb8d042076551#ea974d3afb94820a2554ceafdaecb8d042076551"
+source = "git+https://github.com/giorgionepanettone/LibAFL?rev=eeb4caef374560b7a81ae3f34161b9f3cb4a81bc#eeb4caef374560b7a81ae3f34161b9f3cb4a81bc"
 dependencies = [
  "bindgen",
  "cmake",
@@ -1770,7 +1770,7 @@ checksum = "241eaef5fd12c88705a01fc1066c48c4b36e0dd4377dcdc7ec3942cea7a69956"
 [[package]]
 name = "ll_mp"
 version = "0.16.0"
-source = "git+https://github.com/sarissasteuten/LibAFL?rev=ea974d3afb94820a2554ceafdaecb8d042076551#ea974d3afb94820a2554ceafdaecb8d042076551"
+source = "git+https://github.com/giorgionepanettone/LibAFL?rev=eeb4caef374560b7a81ae3f34161b9f3cb4a81bc#eeb4caef374560b7a81ae3f34161b9f3cb4a81bc"
 dependencies = [
  "exceptional",
  "hostname",
@@ -1855,7 +1855,7 @@ dependencies = [
 [[package]]
 name = "minibsod"
 version = "0.16.0"
-source = "git+https://github.com/sarissasteuten/LibAFL?rev=ea974d3afb94820a2554ceafdaecb8d042076551#ea974d3afb94820a2554ceafdaecb8d042076551"
+source = "git+https://github.com/giorgionepanettone/LibAFL?rev=eeb4caef374560b7a81ae3f34161b9f3cb4a81bc#eeb4caef374560b7a81ae3f34161b9f3cb4a81bc"
 dependencies = [
  "exceptional",
  "libc",
@@ -1916,7 +1916,7 @@ dependencies = [
 [[package]]
 name = "no_std_time"
 version = "0.16.0"
-source = "git+https://github.com/sarissasteuten/LibAFL?rev=ea974d3afb94820a2554ceafdaecb8d042076551#ea974d3afb94820a2554ceafdaecb8d042076551"
+source = "git+https://github.com/giorgionepanettone/LibAFL?rev=eeb4caef374560b7a81ae3f34161b9f3cb4a81bc#eeb4caef374560b7a81ae3f34161b9f3cb4a81bc"
 dependencies = [
  "rustversion",
 ]
@@ -1934,7 +1934,7 @@ dependencies = [
 [[package]]
 name = "nonzero_macros"
 version = "0.16.0"
-source = "git+https://github.com/sarissasteuten/LibAFL?rev=ea974d3afb94820a2554ceafdaecb8d042076551#ea974d3afb94820a2554ceafdaecb8d042076551"
+source = "git+https://github.com/giorgionepanettone/LibAFL?rev=eeb4caef374560b7a81ae3f34161b9f3cb4a81bc#eeb4caef374560b7a81ae3f34161b9f3cb4a81bc"
 
 [[package]]
 name = "ntapi"
@@ -2062,7 +2062,7 @@ checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
 [[package]]
 name = "ownedref"
 version = "0.16.0"
-source = "git+https://github.com/sarissasteuten/LibAFL?rev=ea974d3afb94820a2554ceafdaecb8d042076551#ea974d3afb94820a2554ceafdaecb8d042076551"
+source = "git+https://github.com/giorgionepanettone/LibAFL?rev=eeb4caef374560b7a81ae3f34161b9f3cb4a81bc#eeb4caef374560b7a81ae3f34161b9f3cb4a81bc"
 dependencies = [
  "libafl_core",
  "rustversion",
@@ -2222,6 +2222,7 @@ name = "qemu_launcher"
 version = "0.16.0"
 dependencies = [
  "bincode 1.3.3",
+ "capstone",
  "clap",
  "ctrlc",
  "dashmap",
@@ -2240,6 +2241,7 @@ dependencies = [
  "scudo",
  "serde",
  "serde_arrays",
+ "syscalls",
  "typed-builder 0.20.1",
  "vergen",
  "vergen-git2",
@@ -2560,7 +2562,7 @@ dependencies = [
 [[package]]
 name = "serde_anymap"
 version = "0.16.0"
-source = "git+https://github.com/sarissasteuten/LibAFL?rev=ea974d3afb94820a2554ceafdaecb8d042076551#ea974d3afb94820a2554ceafdaecb8d042076551"
+source = "git+https://github.com/giorgionepanettone/LibAFL?rev=eeb4caef374560b7a81ae3f34161b9f3cb4a81bc#eeb4caef374560b7a81ae3f34161b9f3cb4a81bc"
 dependencies = [
  "ahash",
  "ctor",
@@ -2613,6 +2615,17 @@ dependencies = [
  "serde",
  "serde_core",
  "zmij",
+]
+
+[[package]]
+name = "serde_repr"
+version = "0.1.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8d3b1629de253c70a0508c3899572da79ca359fdab27c7920ff00406df418906"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -2696,7 +2709,7 @@ checksum = "0fda2ff0d084019ba4d7c6f371c95d8fd75ce3524c3cb8fb653a3023f6323e64"
 [[package]]
 name = "shmem_providers"
 version = "0.16.0"
-source = "git+https://github.com/sarissasteuten/LibAFL?rev=ea974d3afb94820a2554ceafdaecb8d042076551#ea974d3afb94820a2554ceafdaecb8d042076551"
+source = "git+https://github.com/giorgionepanettone/LibAFL?rev=eeb4caef374560b7a81ae3f34161b9f3cb4a81bc#eeb4caef374560b7a81ae3f34161b9f3cb4a81bc"
 dependencies = [
  "fast_rands",
  "hashbrown 0.16.1",
@@ -2836,6 +2849,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "syn"
+version = "3.0.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4ae9ccbea3a7b0b09443036490c8f34a8b1b760fd345e5c0dae0aac718faea79"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "unicode-ident",
+]
+
+[[package]]
 name = "synstructure"
 version = "0.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2851,6 +2875,16 @@ name = "syscall-numbers"
 version = "4.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8e88dcf8be2fd556b3cebd02689c424dced834317c7e38328eadfcfcab00b785"
+
+[[package]]
+name = "syscalls"
+version = "0.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "81c645a4de0d803ced6ef0388a2646aa1ef8467173b5d59a2c33c88de4ab76e7"
+dependencies = [
+ "serde",
+ "serde_repr",
+]
 
 [[package]]
 name = "sysinfo"
@@ -3031,7 +3065,7 @@ checksum = "141fb9f71ee586d956d7d6e4d5a9ef8e946061188520140f7591b668841d502e"
 [[package]]
 name = "tuple_list_ex"
 version = "0.16.0"
-source = "git+https://github.com/sarissasteuten/LibAFL?rev=ea974d3afb94820a2554ceafdaecb8d042076551#ea974d3afb94820a2554ceafdaecb8d042076551"
+source = "git+https://github.com/giorgionepanettone/LibAFL?rev=eeb4caef374560b7a81ae3f34161b9f3cb4a81bc#eeb4caef374560b7a81ae3f34161b9f3cb4a81bc"
 dependencies = [
  "libafl_core",
  "ownedref",

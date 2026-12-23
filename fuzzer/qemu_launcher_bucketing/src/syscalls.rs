@@ -362,7 +362,38 @@ pub const SYS_PSELECT6: syscall_data = syscall_data {
     consume_size: 0,
 };
 
-pub const N_SYSCALLS: usize = 69;
+pub const SYS_MPROTECT: syscall_data = syscall_data {
+    num: 10,
+    consume_size: 0,
+};
+
+
+pub const SYS_MUNMAP: syscall_data = syscall_data {
+    num: 11,
+    consume_size: 0,
+};
+
+pub const SYS_BRK: syscall_data = syscall_data {
+    num: 12,
+    consume_size: 0,
+};
+
+pub const SYS_RSEQ: syscall_data = syscall_data {
+    num: 334,
+    consume_size: 0,
+};
+
+pub const SYS_SET_TID_ADDRESS: syscall_data = syscall_data {
+    num: 218,
+    consume_size: 0,
+};
+
+pub const SYS_SET_ROBUST_LIST: syscall_data = syscall_data {
+    num: 273,
+    consume_size: 0,
+};
+
+pub const N_SYSCALLS: usize = 74;
 
 pub const SYSCALLS: [syscall_data; N_SYSCALLS] = [
     SYS_ACCESS,
@@ -433,5 +464,10 @@ pub const SYSCALLS: [syscall_data; N_SYSCALLS] = [
     SYS_TKILL,
     SYS_TGKILL,
     SYS_SELECT,
-    SYS_PSELECT6
+    SYS_PSELECT6,
+    SYS_MPROTECT,
+    SYS_BRK,
+    SYS_SET_TID_ADDRESS,
+    SYS_RSEQ,
+    SYS_SET_ROBUST_LIST,
 ];

@@ -60,7 +60,7 @@ fn remove_hooks(qemu: Qemu){
     BLOCK_HOOKS_ID.with(|block_hooks_id_vector| { 
         let ids = block_hooks_id_vector.borrow();
         for id in ids.iter() {
-            qemu.remove_hook(id, false);
+            let _ = qemu.remove_hook(id, false);
         }
         drop(ids);
         block_hooks_id_vector.borrow_mut().clear();
@@ -69,7 +69,7 @@ fn remove_hooks(qemu: Qemu){
     INSTRUCTION_HOOKS_ADDR.with(|instruction_hooks_addr_vector| { 
         let addrs = instruction_hooks_addr_vector.borrow();
         for addr in addrs.iter() {
-            qemu.hooks().remove_instruction_hooks_at(*addr, false);
+            let _= qemu.hooks().remove_instruction_hooks_at(*addr, false);
         }
         drop(addrs);
         instruction_hooks_addr_vector.borrow_mut().clear();
@@ -148,7 +148,7 @@ extern "C" fn is_this_call_main(target_sp: u64, current_ip: GuestAddr) {
         qemu.write_reg(Regs::Pc, current_ip).unwrap();
         stop_execution(qemu);
     } else{
-        qemu.hooks().remove_instruction_hooks_at(current_ip, false);
+        let _ = qemu.hooks().remove_instruction_hooks_at(current_ip, false);
     }
 }
 
@@ -304,11 +304,13 @@ impl Harness {
         }
 
         remove_hooks(qemu);
-        hooks_harness::SEARCHING.store(false, Ordering::Relaxed);
+        
 
         match MAIN.load(Ordering::Relaxed){
             0 | 1 => None,
-            addr => Some(addr as GuestAddr),
+            addr => {
+                Some(addr as GuestAddr)
+            },
         }
 
 

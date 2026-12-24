@@ -4,6 +4,7 @@ use crate::stream;
 use crate::metrics;
 use core::fmt::Debug;
 use std::{fs, ops::Range, process};
+use libafl::executors::hooks;
 use libafl::inputs::HasTargetBytes;
 use std::sync::atomic::Ordering;
 
@@ -185,11 +186,12 @@ where
         stream::set_current_stream(&vec![0u8; stream::STREAM_SIZE]);
 
         let entry_point = elf.entry_point(qemu.load_addr()).expect("no entry point");
+        
+        qemu.entry_break(entry_point);
 
         let start = if let Some(main_address) = elf.resolve_symbol("main", qemu.load_addr()){
             main_address
         } else {
-            qemu.entry_break(entry_point);
 
             let cpu = qemu.cpu_from_index(0).unwrap();//current_cpu().expect("cpu not found");
             let saved_regs = cpu.save_state();
@@ -198,7 +200,7 @@ where
             }
 
 
-            let found = match Harness::find_main_from_start(qemu, entry_point){
+            let fuzz_start_addr = match Harness::find_main_from_start(qemu, entry_point){
                 Some(main_address) => {
                     qemu.flush_jit();
                     //eprintln!("after search: Pc={:#x} Sp={:#x}", qemu.read_reg(Regs::Pc).unwrap(), qemu.read_reg(Regs::Sp).unwrap());
@@ -209,7 +211,7 @@ where
                     if let Some(m) = emulator.modules_mut().modules_mut().0.as_mut(){
                         m.reset(qemu);
                     }
-
+                    hooks_harness::clear_fd();
                     cpu.restore_state(&saved_regs);
                     qemu.flush_jit();
                     
@@ -229,13 +231,18 @@ where
                 m.maps.tree.clear(); //apparently the snapshot module does not like to snapshot twice. Which is what we need cause we use the first snapshot in the finding main strategy. So we need to clear these data structures manually or the fuzzer will crash on the second run (i.e. when it tries to revert to the snapshot).
                 m.maps.size = 0;
             }
-            found
+            fuzz_start_addr
         };
 
-        
-    
-        
+        qemu.entry_break(start);
+
+        hooks_harness::SEARCHING.store(false, Ordering::Relaxed);
         hooks_harness::HARNESS_ENTRY.store(start as u64, Ordering::Relaxed);    
+
+        let reached = qemu.read_reg(Regs::Pc).unwrap();
+        if reached != start {
+            return Err(Error::unknown(format!("stopped at {reached:#x} before reaching {start:#x}")));
+        }
 
         metrics::init_results_file();
         metrics::init_log_files(self.client_description.core_id().0.try_into().unwrap());     

@@ -9,12 +9,12 @@ use crate::metrics;
 use crate::harness;
 
 use libafl_qemu::{GuestAddr, Qemu, Regs, SyscallHookResult};
-use libc::SYS_exit;
-use libc::SYS_exit_group;
+
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::collections::HashSet;
 
-use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::ptr;
 use libafl_qemu::modules::SnapshotModule;
 use std::sync::atomic::AtomicU64;
@@ -25,7 +25,8 @@ thread_local! {
     pub static FAKED_FD_MAPPING: RefCell<HashMap<i32,i32>> = RefCell::new(HashMap::new());
     pub static SYSCALL_COUNT: RefCell<HashMap<(u64,u64),u32>> = RefCell::new(HashMap::new());
     pub static REAL_SOCKETS: RefCell<Vec<i32>> = RefCell::new(Vec::new()); 
-
+    pub static MEMFD_SET: RefCell<HashSet<u64>> = RefCell::new(HashSet::new());
+    pub static FD_SET: RefCell<HashSet<u64>> = RefCell::new(HashSet::new());
 }
 
 pub static SNAPSHOT_TAKEN: AtomicBool = AtomicBool::new(false);
@@ -48,11 +49,84 @@ fn get_syscall_name(sys_num: i32) -> Option<String>{
     Some(format!("{sys_name}"))
 }
 
-fn startup_syscall_allowed(syscall_number: i64) -> bool{ //syscalls used by unpackers
+fn check_sysopen_flags(flags: u64) -> bool{
+    let flags = flags as i32;
+    (flags & libc::O_ACCMODE) == libc::O_RDONLY &&
+    (flags & (libc::O_CREAT | libc::O_TRUNC)) == 0
+}
+
+pub fn clear_fd(){
+    FD_SET.with(|fd_set| {
+        let mut fd_set = fd_set.borrow_mut();
+        for fd in fd_set.iter(){
+            unsafe{
+                libc::close(*fd as i32);
+            }
+        }
+
+        fd_set.clear();
+    });
+
+    MEMFD_SET.with(|memfd_set| {
+        let mut memfd_set = memfd_set.borrow_mut();
+        for fd in memfd_set.iter(){
+            unsafe{
+                libc::close(*fd as i32);
+            }
+        }
+        memfd_set.clear();
+    })
+}
+
+fn is_fd_anonymous(fd: u64) -> bool {
+    MEMFD_SET.with(|fd_set| {
+        let fd_set = fd_set.borrow();
+        for anon_fd in fd_set.iter(){
+            if *anon_fd == fd {
+                return true
+            }
+        }
+        return false
+    })
+}
+
+fn startup_syscall_allowed(syscall_number: i64, a0: u64, a1: u64, a2: u64, a3: u64, qemu: Qemu) -> bool { //syscalls used by unpackers
     match syscall_number{
-        libc::SYS_open
-        | libc::SYS_openat
-        | libc::SYS_openat2
+        libc::SYS_open => {
+            let flags: u64 = a1;
+            check_sysopen_flags(flags)
+        },
+
+        libc::SYS_openat => {
+            let flags: u64 = a2;
+            check_sysopen_flags(flags)
+        },
+
+        libc::SYS_openat2 => {
+            let usize: u64 = a3;
+            let how: u64 = a2;
+            if usize as i64 <= 0{
+                return false;
+            }
+            let Ok(flags) = (unsafe {
+                qemu.read_mem_val(how)
+            }) else {
+                return false;
+            };
+
+            check_sysopen_flags(flags)
+        },
+
+        libc::SYS_write => {
+            true
+            //check_fd(a1) //just realized we don't need this cause open is allowed only with O_RDONLY.
+        },
+
+        libc::SYS_writev => {
+            true
+            //check_fd(a0)
+        }
+
         | libc::SYS_mmap
         | libc::SYS_mprotect
         | libc::SYS_brk
@@ -73,8 +147,6 @@ fn startup_syscall_allowed(syscall_number: i64) -> bool{ //syscalls used by unpa
         | libc::SYS_pread64
         | libc::SYS_access
         | libc::SYS_fstat
-        | libc::SYS_write
-        | libc::SYS_writev
         | libc::SYS_arch_prctl  => true,
         _ => false,
     }
@@ -113,19 +185,19 @@ fn write_fuzzed_bytes(qemu: &Qemu, addr: GuestAddr, num: i32, size: usize) {
     }
     let size = size.min(65536);
     let mut fuzzed_bytes = crate::stream::consume_bytes(num, size);
-    &fuzzed_bytes.resize(size, 0); // this already checks if it is even less then 4
+    let _ = &fuzzed_bytes.resize(size, 0); // this already checks if it is even less then 4
     qemu.write_mem(addr, &fuzzed_bytes[..size]).ok();
 }
 
 fn write_ret_32(qemu: &Qemu, num: i32, size: usize) -> i32{
     let mut fuzzed_bytes = crate::stream::consume_bytes(num, size);
-    &fuzzed_bytes.resize(4, 0); // this already checks if it is even less then 4
+    let _ = &fuzzed_bytes.resize(4, 0); // this already checks if it is even less then 4
     i32::from_le_bytes(fuzzed_bytes.as_slice().try_into().unwrap())
 }
 
 fn write_ret_64(qemu: &Qemu, num: i32, size: usize) -> i64{
     let mut fuzzed_bytes = crate::stream::consume_bytes(num, size);
-    &fuzzed_bytes.resize(size, 0); // this already checks if it is even less then 4
+    let _ = &fuzzed_bytes.resize(size, 0); // this already checks if it is even less then 4
     i64::from_le_bytes(fuzzed_bytes.as_slice().try_into().unwrap())
 }
 
@@ -144,8 +216,8 @@ extern "C" fn pre_hooks(
     let qemu = unsafe { libafl_qemu::Qemu::get_unchecked() };
 
     if SEARCHING.load(Ordering::Relaxed) {
-        if startup_syscall_allowed(sys_num as i64) {
-            return SyscallHookResult::Run; 
+        if startup_syscall_allowed(sys_num as i64, _a0, _a1, _a2, _a3, qemu) {
+            return SyscallHookResult::Run;
         } else if is_exit(sys_num as i64){
             harness::MAIN.store(1, Ordering::Relaxed);
             harness::stop_execution(qemu);
@@ -200,7 +272,7 @@ extern "C" fn pre_hooks(
         && sys_num != syscalls::SYS_EXIT_GROUP.num {
         return SyscallHookResult::Run;
     }
-  
+
     match sys_num {
         n if n == syscalls::SYS_WAIT4.num => {
             if _a1 != 0 {
@@ -230,7 +302,7 @@ extern "C" fn pre_hooks(
                 drop(sockets);
                 s.borrow_mut().clear();
             });
-          
+
             if !ready {
                 if entry != 0 {
                     let sp = qemu.read_reg(Regs::Sp).unwrap() as GuestAddr;
@@ -724,11 +796,48 @@ extern "C" fn post_hooks(
         
         match sys_num as i64{
             libc::SYS_getrandom => { //fake getrandom result to get unpackers to load code at the same addresses every time
-                if _a1 > 0 && ret as i64 >= 0{
-                    qemu.write_mem(_a0, &vec![147;ret as usize]);
+                let size = _a1;
+                let buf = _a0;
+                if size > 0 && ret as i64 >= 0{
+                    let _ = qemu.write_mem(buf, &vec![147;ret as usize]);
                 }
                 return ret;
             },
+
+            libc::SYS_memfd_create => {
+                if ret as i64 >= 0 {
+                    MEMFD_SET.with(|memfd_set| {
+                        let mut memfd_set = memfd_set.borrow_mut();
+                        memfd_set.insert(ret);
+                    });
+                }
+            }
+
+            libc::SYS_close => {
+                if ret == 0 {
+                    let fd = _a0;
+                    FD_SET.with(|fd_set| {
+                        let mut fd_set = fd_set.borrow_mut();
+                        fd_set.remove(&fd);
+                    });
+                    MEMFD_SET.with(|memfd_set| {
+                        let mut memfd_set = memfd_set.borrow_mut();
+                        memfd_set.remove(&fd);
+                    })
+                }
+            }
+
+            libc::SYS_open
+            | libc::SYS_openat
+            | libc::SYS_openat2 => {
+                if ret as i64 >= 0{
+                    FD_SET.with(|fd_set| {
+                        let mut fd_set = fd_set.borrow_mut();
+                        fd_set.insert(ret);
+                    });
+                }
+            }
+
             _ => {},
         }
     }

@@ -5,7 +5,7 @@ use crate::{hooks_harness, instance::Instance};
 use std::sync::{LazyLock, RwLock};
 use std::{cell::RefCell};
 use std::collections::HashMap;
-use std::time::{Instant};
+use std::time::{Duration, Instant};
 use std::sync::OnceLock;
 use crate::stream;
 use libafl::{
@@ -19,7 +19,7 @@ use libafl_qemu::{
 };
 use std::process;
 use capstone::{Capstone, InsnDetail, arch::BuildsCapstone};
-use std::sync::atomic::{AtomicI64, AtomicU64, AtomicPtr, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicPtr, AtomicU64, Ordering};
 
 pub struct Harness {
     qemu: Qemu,
@@ -29,9 +29,10 @@ pub struct Harness {
     ret_addr: GuestAddr,
 }
 
-static SEARCH_LIMIT_IN_SECONDS: u64 = 15;
-static SEARCH_START_TIME: OnceLock<Instant> = OnceLock::new();
-static MAIN: AtomicU64 = AtomicU64::new(0);
+static SEARCH_LIMIT_IN_SECONDS: f32 = 15.0;
+static SEARCH_START_TIME: RwLock<Option<Instant>> = RwLock::new(None);
+
+pub static MAIN: AtomicU64 = AtomicU64::new(0);
 static ARGC: AtomicU64 = AtomicU64::new(0);
 static ARGUMENTS: LazyLock<RwLock<Vec<String>>> = LazyLock::new(|| RwLock::new(Vec::new()));
 
@@ -44,9 +45,10 @@ pub const MAX_INPUT_SIZE: usize = 1_048_576; // 1MB
 
 fn reset_state(){
     MAIN.store(0, Ordering::Relaxed);
-    BLOCK_COUNT.store(0, Ordering::Relaxed);
     ARGC.store(0, Ordering::Relaxed);
     ARGUMENTS.write().unwrap().clear();
+
+    SEARCH_START_TIME.write().unwrap().take();
 }
 
 pub fn stop_execution(qemu: Qemu){
@@ -130,7 +132,7 @@ fn do_arguments_match(qemu: Qemu, argv: GuestAddr) -> bool {
     true
 }
 
-extern "C" fn is_this_call_main(target_sp: u64, current_ip: GuestAddr) {
+extern "C" fn is_this_call_main(_: u64, current_ip: GuestAddr) {
 
     let qemu = Qemu::get().unwrap();
     let potential_main = qemu.read_reg(Regs::Rdi).unwrap();
@@ -154,22 +156,17 @@ extern "C" fn is_this_call_main(target_sp: u64, current_ip: GuestAddr) {
     }
 }
 
-unsafe extern "C" fn block_function(target_sp: u64, block_start_addr: GuestAddr) -> u64{
+fn get_time_elapsed() -> f32{
+    let mut lock = SEARCH_START_TIME.write().unwrap();
+    let start_time = lock.get_or_insert(Instant::now());
+    
+    start_time.elapsed().as_secs_f32()
+}
+
+unsafe extern "C" fn block_function(_: u64, block_start_addr: GuestAddr) -> u64{
 
     let qemu = Qemu::get().unwrap();
-    let block_count = BLOCK_COUNT.fetch_add(1, Ordering::Relaxed) + 1;
 
-    let start: &Instant = SEARCH_START_TIME.get_or_init(|| Instant::now());
-
-    if start.elapsed.as_secs() > SEARCH_LIMIT_IN_SECONDS {
-        println!("Search limit ({} seconds) reached", SEARCH_LIMIT_IN_SECONDS);
-        MAIN.store(1, Ordering::Relaxed);
-        remove_hooks(qemu);
-        stop_execution(qemu);
-        return 1;
-    }
-
-    
     let cap = Capstone::new()
         .x86()
         .mode(arch::x86::ArchMode::Mode64)
@@ -195,7 +192,7 @@ unsafe extern "C" fn block_function(target_sp: u64, block_start_addr: GuestAddr)
         for detail in instruction_detail.groups(){
             match u32::from(detail.0){
                 capstone::InsnGroupType::CS_GRP_CALL =>{
-                    qemu.hooks().add_instruction_hooks(target_sp ,iaddr as GuestAddr, is_this_call_main ,false);
+                    qemu.hooks().add_instruction_hooks(0 ,iaddr as GuestAddr, is_this_call_main ,false);
                     INSTRUCTION_HOOKS_ADDR.with(|instruction_hooks_addr_vector| instruction_hooks_addr_vector.borrow_mut().push(iaddr as u64)); 
                 }
                 capstone::InsnGroupType::CS_GRP_RET
@@ -214,6 +211,16 @@ unsafe extern "C" fn block_function(target_sp: u64, block_start_addr: GuestAddr)
 
     }
     return 0;
+}
+
+unsafe extern "C" fn block_timeout_function(_: u64, __: u64) {
+    if get_time_elapsed() > SEARCH_LIMIT_IN_SECONDS {
+        println!("Search limit ({} seconds) reached", SEARCH_LIMIT_IN_SECONDS);
+        MAIN.store(1, Ordering::Relaxed);
+
+        let qemu = Qemu::get().unwrap();
+        stop_execution(qemu);
+    }
 }
 
 impl Harness {
@@ -255,7 +262,7 @@ impl Harness {
             println!("argument #{}: {}", i, ARGUMENTS.read().expect("harness.rs: arguments rwlock poisoned").get(i as usize).unwrap());
         }
 
-        let block_hook_id = qemu.hooks().add_block_hooks(initial_rsp, Some(block_function), None, None);
+        let block_hook_id = qemu.hooks().add_block_hooks(initial_rsp, Some(block_function), None, Some(block_timeout_function));
         BLOCK_HOOKS_ID.with(|block_hooks_id_vector| block_hooks_id_vector.borrow_mut().push(block_hook_id)); 
             
         hooks_harness::SEARCHING.store(true, Ordering::Relaxed);

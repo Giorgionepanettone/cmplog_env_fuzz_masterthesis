@@ -5,6 +5,8 @@ use crate::{hooks_harness, instance::Instance};
 use std::sync::{LazyLock, RwLock};
 use std::{cell::RefCell};
 use std::collections::HashMap;
+use std::time::{Instant};
+use std::sync::OnceLock;
 use crate::stream;
 use libafl::{
     executors::ExitKind,
@@ -27,15 +29,15 @@ pub struct Harness {
     ret_addr: GuestAddr,
 }
 
-pub static BLOCK_COUNT: AtomicU64 = AtomicU64::new(0);
-pub static BLOCK_COUNT_LIMIT: u64 = 20000;
-pub static MAIN: AtomicU64 = AtomicU64::new(0);
-pub static ARGC: AtomicU64 = AtomicU64::new(0);
-pub static ARGUMENTS: LazyLock<RwLock<Vec<String>>> = LazyLock::new(|| RwLock::new(Vec::new()));
+static SEARCH_LIMIT_IN_SECONDS: u64 = 15;
+static SEARCH_START_TIME: OnceLock<Instant> = OnceLock::new();
+static MAIN: AtomicU64 = AtomicU64::new(0);
+static ARGC: AtomicU64 = AtomicU64::new(0);
+static ARGUMENTS: LazyLock<RwLock<Vec<String>>> = LazyLock::new(|| RwLock::new(Vec::new()));
 
 thread_local! {
-    pub static BLOCK_HOOKS_ID: RefCell<Vec<BlockHookId>> = RefCell::new(Vec::new()); 
-    pub static INSTRUCTION_HOOKS_ADDR: RefCell<Vec<u64>> = RefCell::new(Vec::new()); 
+    static BLOCK_HOOKS_ID: RefCell<Vec<BlockHookId>> = RefCell::new(Vec::new()); 
+    static INSTRUCTION_HOOKS_ADDR: RefCell<Vec<u64>> = RefCell::new(Vec::new()); 
 }
 
 pub const MAX_INPUT_SIZE: usize = 1_048_576; // 1MB
@@ -79,7 +81,7 @@ fn remove_hooks(qemu: Qemu){
 fn read_string_from_memory(qemu: Qemu, address: GuestAddr) -> Option<String>{
     let mut string: Vec<u8> = Vec::new();
     let mut index = 0;
-    while true{
+    loop {
         let byte: u8 = unsafe{
             //let byte: Result<u8, libafl_qemu::QemuRWError> = qemu.read_mem_val(address+index);
             let Ok(byte) = qemu.read_mem_val(address+index) else{
@@ -157,8 +159,10 @@ unsafe extern "C" fn block_function(target_sp: u64, block_start_addr: GuestAddr)
     let qemu = Qemu::get().unwrap();
     let block_count = BLOCK_COUNT.fetch_add(1, Ordering::Relaxed) + 1;
 
-    if block_count > BLOCK_COUNT_LIMIT {
-        println!("BLOCK COUNT limit ({}) reached", BLOCK_COUNT_LIMIT);
+    let start: &Instant = SEARCH_START_TIME.get_or_init(|| Instant::now());
+
+    if start.elapsed.as_secs() > SEARCH_LIMIT_IN_SECONDS {
+        println!("Search limit ({} seconds) reached", SEARCH_LIMIT_IN_SECONDS);
         MAIN.store(1, Ordering::Relaxed);
         remove_hooks(qemu);
         stop_execution(qemu);
@@ -234,7 +238,7 @@ impl Harness {
 
             let mut string: Vec<u8> = Vec::new();
             let mut index = 0;
-            while true{
+            loop {
                 let byte: u8 = unsafe{
                     qemu.read_mem_val(pointer_to_argument+index).unwrap()
                 };
